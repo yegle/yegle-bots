@@ -1,4 +1,4 @@
-package bots
+package main
 
 // IntSet is an int64 set type.
 type IntSet map[int64]struct{}

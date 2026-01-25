@@ -1,9 +1,10 @@
-package bots
+package main
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"strconv"
@@ -14,7 +15,6 @@ import (
 	"google.golang.org/appengine"
 	"google.golang.org/appengine/datastore"
 	"google.golang.org/appengine/delay"
-	"google.golang.org/appengine/log"
 	"google.golang.org/appengine/urlfetch"
 )
 
@@ -38,53 +38,61 @@ const DefaultTimeout = 9 * time.Minute
 // DefaultChatID is the default chat ID.
 const DefaultChatID = `@yahnc`
 
-func loge(ctx context.Context, err error) {
-	log.Errorf(ctx, "%+v", err)
-}
-
 var editMessageFunc = delay.Func("editMessage", func(ctx context.Context, itemID int64, messageID int64) {
-	log.Infof(ctx, "editing message: id %d, message id %d", itemID, messageID)
+	slog.InfoContext(ctx, "editing message", "itemID", itemID, "messageID", messageID)
 	story := Story{ID: itemID, MessageID: messageID}
 	err := story.EditMessage(ctx)
+
 	if err != nil {
 		if errors.Cause(err) != ErrIgnoredItem {
-			loge(ctx, err)
+			slog.ErrorContext(ctx, "story.EditMessage", "err", err)
 		}
 		return
 	}
 	key := GetKey(ctx, itemID)
 	if _, err := datastore.Put(ctx, key, &story); err != nil {
-		loge(ctx, err)
+		slog.ErrorContext(ctx, "datastore.Put", "err", err)
 	}
 })
 
 var sendMessageFunc = delay.Func("sendMessage", func(ctx context.Context, itemID int64) {
-	log.Infof(ctx, "sending message: id %d", itemID)
+	slog.InfoContext(ctx, "sendMessageFunc", "itemID", itemID)
 	story := Story{ID: itemID}
 	err := story.SendMessage(ctx)
 	if err != nil {
 		if errors.Cause(err) != ErrIgnoredItem {
-			loge(ctx, err)
+			slog.ErrorContext(ctx, "story.SendMessage", "err", err)
 		}
 		return
 	}
 	key := GetKey(ctx, itemID)
 	if _, err := datastore.Put(ctx, key, &story); err != nil {
-		loge(ctx, err)
+		slog.ErrorContext(ctx, "datastore.Put", "err", err)
 	}
 })
 
 var deleteMessageFunc = delay.Func("deleteMessage", func(ctx context.Context, itemID int64, messageID int64) {
-	log.Infof(ctx, "deleting message: id %d, message id %d", itemID, messageID)
+	slog.InfoContext(ctx, "deleteMessageFunc", "itemID", itemID, "messageID", messageID)
 	story := Story{ID: itemID, MessageID: messageID}
 	if err := story.DeleteMessage(ctx); err != nil {
-		loge(ctx, err)
+		slog.ErrorContext(ctx, "story.DeleteMessage", "err", err)
 	}
 })
 
-func init() {
+func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	slog.SetDefault(logger)
 	http.HandleFunc("/poll", handler)
 	http.HandleFunc("/cleanup", cleanUpHandler)
+
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+	slog.Info("starting server", "port", port)
+	if err := http.ListenAndServe(":"+port, nil); err != nil {
+		slog.Error("server failed", "err", err)
+	}
 }
 
 // TelegramAPI is a helper function to get the Telegram API endpoint.
@@ -118,7 +126,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 
 	topStories, err := getTopStories(ctx, BatchSize)
 	if err != nil {
-		loge(ctx, err)
+		slog.ErrorContext(ctx, "getTopStories", "err", err)
 		return
 	}
 
@@ -134,12 +142,12 @@ func handler(w http.ResponseWriter, r *http.Request) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	if err == nil {
-		log.Infof(ctx, "no unknown news")
+		slog.InfoContext(ctx, "no unknown news")
 		wg.Add(len(keys))
 		for i, key := range keys {
 			go func(id, messageID int64) {
 				defer wg.Done()
-				editMessageFunc.Call(ctx, id, messageID)
+				editMessageFunc.Call(context.Background(), id, messageID)
 			}(key.IntID(), savedStories[i].MessageID)
 		}
 		return
@@ -148,7 +156,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 	multiErr, ok := err.(appengine.MultiError)
 
 	if !ok {
-		log.Debugf(ctx, "%v", errors.Wrap(err, "in func handler() from datastore.GetMulti()"))
+		slog.DebugContext(ctx, "datastore.GetMulti", "err", err)
 		return
 	}
 
@@ -158,16 +166,16 @@ func handler(w http.ResponseWriter, r *http.Request) {
 			wg.Add(1)
 			go func(id, messageID int64) {
 				defer wg.Done()
-				editMessageFunc.Call(ctx, id, messageID)
+				editMessageFunc.Call(context.Background(), id, messageID)
 			}(keys[i].IntID(), savedStories[i].MessageID)
 		case err == datastore.ErrNoSuchEntity:
 			wg.Add(1)
 			go func(id int64) {
 				defer wg.Done()
-				sendMessageFunc.Call(ctx, id)
+				sendMessageFunc.Call(context.Background(), id)
 			}(keys[i].IntID())
 		default:
-			loge(ctx, err)
+			slog.ErrorContext(ctx, "examing multi error", "err", err)
 		}
 	}
 }
@@ -183,6 +191,7 @@ func getTopStories(ctx context.Context, limit int) ([]int64, error) {
 	if err := json.NewDecoder(resp.Body).Decode(&ret); err != nil {
 		return nil, errors.Wrap(err, "in getTopStories from json.Decoder.Decode()")
 	}
+	slog.InfoContext(ctx, "top stories", "stories", ret)
 
 	return ret, nil
 }
@@ -200,7 +209,7 @@ func cleanUpHandler(w http.ResponseWriter, r *http.Request) {
 	oneDayAgo := now.Add(-24 * time.Hour)
 	_, err := datastore.NewQuery("Story").Filter("LastSave <=", oneDayAgo).GetAll(ctx, &allStories)
 	if err != nil {
-		loge(ctx, err)
+		slog.ErrorContext(ctx, "datastore.GetAll", "err", err)
 		return
 	}
 
@@ -211,7 +220,7 @@ func cleanUpHandler(w http.ResponseWriter, r *http.Request) {
 		wg.Add(1)
 		go func(id, messageID int64) {
 			defer wg.Done()
-			deleteMessageFunc.Call(ctx, id, messageID)
+			deleteMessageFunc.Call(context.Background(), id, messageID)
 		}(story.ID, story.MessageID)
 	}
 }

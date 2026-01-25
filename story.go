@@ -1,4 +1,4 @@
-package bots
+package main
 
 import (
 	"bytes"
@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"io"
 	"io/ioutil"
+	"log/slog"
 	"time"
 
 	"github.com/pkg/errors"
 	"google.golang.org/appengine/datastore"
-	"google.golang.org/appengine/log"
 )
 
 // Hot is the sign for a hot story, either because it has high score or it has
@@ -171,7 +171,7 @@ func (s *Story) EditMessage(ctx context.Context) error {
 
 // InDatastore checks if the story is already in datastore.
 func (s *Story) InDatastore(ctx context.Context) bool {
-	log.Infof(ctx, "calling InDatastore")
+	slog.InfoContext(ctx, "calling InDatastore")
 	key := GetKey(ctx, s.ID)
 	q := datastore.NewQuery("Story").Filter("__key__ =", key).KeysOnly()
 	keys, _ := q.GetAll(ctx, nil)
@@ -238,13 +238,13 @@ func (s *Story) DeleteMessage(ctx context.Context) error {
 		if !response.ShouldIgnoreError() {
 			return errors.WithStack(fmt.Errorf("%#v", response))
 		}
-		log.Warningf(ctx, "ignoring %#v", response)
+		slog.WarnContext(ctx, "ignoring response", "response", response)
 	}
 
 	key := GetKey(ctx, s.ID)
 	if err := datastore.Delete(ctx, key); err != nil {
 		return errors.WithStack(err)
 	}
-	log.Infof(ctx, "%d (messageID: %d) deleted", s.ID, s.MessageID)
+	slog.InfoContext(ctx, "message deleted", "itemID", s.ID, "messageID", s.MessageID)
 	return nil
 }

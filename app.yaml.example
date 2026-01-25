@@ -1,5 +1,4 @@
-runtime: go
-api_version: go1
+runtime: go125
 
 handlers:
 - url: /_ah/queue/go/delay
@@ -10,11 +9,14 @@ handlers:
 
 env_variables:
   BOT_KEY: 'FILL_IN_YOUR_BOT_KEY'
- 
+
+app_engine_apis: true
+
 instance_class: F1
 automatic_scaling:
   max_concurrent_requests: 80
   max_idle_instances: 0
   max_pending_latency: 15s
   min_idle_instances: 0
-  min_pending_latency: 15s 
+  min_pending_latency: 15s
+  max_instances: 1
