@@ -6,12 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"log/slog"
 	"time"
 
 	"github.com/pkg/errors"
-	"google.golang.org/appengine/datastore"
+	"google.golang.org/appengine/v2/datastore"
 )
 
 // Hot is the sign for a hot story, either because it has high score or it has
@@ -165,13 +164,13 @@ func (s *Story) EditMessage(ctx context.Context) error {
 		return errors.WithStack(err)
 	}
 	defer resp.Body.Close()
-	io.Copy(ioutil.Discard, resp.Body)
+	io.Copy(io.Discard, resp.Body)
 	return nil
 }
 
 // InDatastore checks if the story is already in datastore.
 func (s *Story) InDatastore(ctx context.Context) bool {
-	slog.InfoContext(ctx, "calling InDatastore")
+	slog.DebugContext(ctx, "calling InDatastore", "itemID", s.ID)
 	key := GetKey(ctx, s.ID)
 	q := datastore.NewQuery("Story").Filter("__key__ =", key).KeysOnly()
 	keys, _ := q.GetAll(ctx, nil)
@@ -203,12 +202,21 @@ func (s *Story) SendMessage(ctx context.Context) error {
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode != 200 {
+		slog.WarnContext(ctx, "sendMessage HTTP Response", "response", resp)
+		return errors.Errorf("sendMesssage response: %+v", resp)
+	}
+
 	var response SendMessageResponse
 
 	err = json.NewDecoder(resp.Body).Decode(&response)
 	if err != nil {
 		return errors.WithStack(err)
 	}
+	if !response.OK {
+		return errors.Errorf("sendMesssage response: %+v", response)
+	}
+	slog.InfoContext(ctx, "sent message", "itemID", s.ID, "messageID", response.Result.MessageID)
 	s.MessageID = response.Result.MessageID
 	return nil
 }

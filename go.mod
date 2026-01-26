@@ -4,11 +4,12 @@ go 1.25.1
 
 require (
 	github.com/pkg/errors v0.9.1
-	google.golang.org/appengine v1.6.8
+	google.golang.org/appengine/v2 v2.0.6
 )
 
 require (
-	github.com/golang/protobuf v1.5.2 // indirect
-	google.golang.org/appengine/v2 v2.0.6 // indirect
-	google.golang.org/protobuf v1.30.0 // indirect
+	cloud.google.com/go/compute/metadata v0.9.0 // indirect
+	github.com/golang/protobuf v1.5.4 // indirect
+	golang.org/x/sys v0.35.0 // indirect
+	google.golang.org/protobuf v1.36.11 // indirect
 )

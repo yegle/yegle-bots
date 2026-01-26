@@ -12,10 +12,10 @@ import (
 	"time"
 
 	"github.com/pkg/errors"
-	"google.golang.org/appengine"
-	"google.golang.org/appengine/datastore"
-	"google.golang.org/appengine/delay"
-	"google.golang.org/appengine/urlfetch"
+	"google.golang.org/appengine/v2"
+	"google.golang.org/appengine/v2/datastore"
+	"google.golang.org/appengine/v2/delay"
+	"google.golang.org/appengine/v2/urlfetch"
 )
 
 // TelegramAPIBase is the API base of telegram API.
@@ -56,18 +56,17 @@ var editMessageFunc = delay.Func("editMessage", func(ctx context.Context, itemID
 })
 
 var sendMessageFunc = delay.Func("sendMessage", func(ctx context.Context, itemID int64) {
-	slog.InfoContext(ctx, "sendMessageFunc", "itemID", itemID)
 	story := Story{ID: itemID}
 	err := story.SendMessage(ctx)
 	if err != nil {
 		if errors.Cause(err) != ErrIgnoredItem {
-			slog.ErrorContext(ctx, "story.SendMessage", "err", err)
+			slog.ErrorContext(ctx, "story.SendMessage", "err", err, "itemID", itemID)
 		}
 		return
 	}
 	key := GetKey(ctx, itemID)
 	if _, err := datastore.Put(ctx, key, &story); err != nil {
-		slog.ErrorContext(ctx, "datastore.Put", "err", err)
+		slog.ErrorContext(ctx, "datastore.Put", "err", err, "itemID", itemID)
 	}
 })
 
@@ -75,22 +74,54 @@ var deleteMessageFunc = delay.Func("deleteMessage", func(ctx context.Context, it
 	slog.InfoContext(ctx, "deleteMessageFunc", "itemID", itemID, "messageID", messageID)
 	story := Story{ID: itemID, MessageID: messageID}
 	if err := story.DeleteMessage(ctx); err != nil {
-		slog.ErrorContext(ctx, "story.DeleteMessage", "err", err)
+		slog.ErrorContext(ctx, "story.DeleteMessage", "err", err, "itemID", itemID, "messageID", messageID)
 	}
 })
 
 func main() {
-	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	opts := &slog.HandlerOptions{
+		// Set the minimum level to report
+		Level: slog.LevelDebug,
+		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+			switch a.Key {
+			case slog.LevelKey:
+				level := a.Value.Any().(slog.Level)
+				var severity string
+				switch {
+				case level < slog.LevelInfo:
+					severity = "DEBUG"
+				case level < slog.LevelWarn:
+					severity = "INFO"
+				case level < slog.LevelError:
+					severity = "WARNING"
+				default:
+					severity = "ERROR"
+				}
+				return slog.String("severity", severity)
+			case slog.MessageKey:
+				return slog.String("message", a.Value.String())
+			default:
+				return a
+			}
+		},
+	}
+	jsonHandler := slog.NewJSONHandler(os.Stderr, opts)
+	customHandler := &ContextHandler{jsonHandler}
+	logger := slog.New(customHandler)
 	slog.SetDefault(logger)
+
 	http.HandleFunc("/poll", handler)
 	http.HandleFunc("/cleanup", cleanUpHandler)
+
+	wrappedMux := TraceMiddleware(http.DefaultServeMux)
 
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
 	}
 	slog.Info("starting server", "port", port)
-	if err := http.ListenAndServe(":"+port, nil); err != nil {
+
+	if err := http.ListenAndServe(":"+port, wrappedMux); err != nil {
 		slog.Error("server failed", "err", err)
 	}
 }
